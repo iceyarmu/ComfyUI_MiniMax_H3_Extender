@@ -30,10 +30,12 @@ def method(name, ns):
 
 class FaceRefineIntegration(unittest.TestCase):
     def test_append_only_schema_matches_standalone(self):
-        required = method('INPUT_TYPES', {'CACHE_TYPE': 'CACHE'})(None)['required']
-        self.assertEqual(list(required)[-4:], ['relayvsr_x2', 'relayvsr_detail', 'face_refine_enabled', 'face_refine_settings'])
-        self.assertIs(required['face_refine_enabled'][1]['default'], False)
-        self.assertEqual(json.loads(required['face_refine_settings'][1]['default']), ADAPTER.DEFAULTS)
+        schema = method('INPUT_TYPES', {'CACHE_TYPE': 'CACHE'})(None)
+        self.assertEqual(list(schema['required'])[-2:], ['relayvsr_x2', 'relayvsr_detail'])
+        self.assertTrue({'face_refine_settings', 'face_refine_enabled'}.isdisjoint(schema['required']))
+        optional = schema['optional']
+        self.assertIs(optional['face_refine_enabled'][1]['default'], False)
+        self.assertEqual(json.loads(optional['face_refine_settings'][1]['default']), ADAPTER.DEFAULTS)
         self.assertNotIn('atlas_size', ADAPTER.DEFAULTS)
         self.assertNotIn('faces_per_atlas', ADAPTER.DEFAULTS)
         self.assertEqual(ADAPTER.parse_settings('{"atlas_size":641,"faces_per_atlas":4}'), ADAPTER.DEFAULTS)
@@ -51,7 +53,7 @@ class FaceRefineIntegration(unittest.TestCase):
 
     def test_no_extra_sockets_or_sampler_override(self):
         schema = method('INPUT_TYPES', {'CACHE_TYPE':'CACHE'})(None)
-        self.assertNotIn('optional', schema)
+        self.assertEqual(set(schema['optional']), {'face_refine_enabled', 'face_refine_settings'})
         self.assertEqual(list(schema['required'])[:3], ['cache','vae','audio_vae'])
         export = next(n for n in NODE.body if isinstance(n, ast.FunctionDef) and n.name=='export')
         self.assertFalse(any(arg.arg in ('face_refine_model','face_refine_clip','face_refine_sigmas') for arg in export.args.args))

@@ -780,12 +780,11 @@ def run(
     ref_video_fps = [kwargs.get(f"ref_video_fps_{index}", float(e.FPS)) for index in range(1, e.MAX_VIDEO_REFS + 1)]
     ref_video_audios = [kwargs.get(f"ref_video_audio_{index}") for index in range(1, e.MAX_VIDEO_REFS + 1)]
     active_ref_video_count = sum(video is not None for video in ref_videos)
-    active_ref_video_audio_count = sum(audio is not None for audio in ref_video_audios)
+    active_ref_video_audio_count = sum(video is not None and audio is not None for video, audio in zip(ref_videos, ref_video_audios))
     active_ref_audio_count = sum(audio is not None for audio in ref_audios)
-    native_media_refs = kwargs.get("native_media_refs", False)
     standalone_audio_clip_plan, independent_audio_offsets, audio_offsets_changed = (
         _stable_standalone_audio_clip_plan(
-            clips, ref_audios, manifest, active_ref_video_audio_count if native_media_refs else 0
+            clips, ref_audios, manifest, active_ref_video_audio_count
         )
     )
     if audio_offsets_changed or manifest.get("independent_audio_offsets") != independent_audio_offsets:
@@ -1005,10 +1004,6 @@ def run(
             if isinstance(item, dict) and item.get("type") == "audio"
         )
         if selected_ref_audio_count:
-            if not native_media_refs and (e._reference_count(clip_refs) + active_clip_video_count) < 1:
-                raise ValueError(
-                    "MiniMax H3 Extender: standalone reference audio requires at least one image or video reference."
-                )
             audio_items, audio_blocks, selected_audio_slots = e._prepare_standalone_audio_refs(
                 audio_vae,
                 selected_ref_audios,
@@ -1017,8 +1012,7 @@ def run(
                 cache=standalone_audio_cache,
                 full_audio_slots=local_audio_slots,
             )
-            if native_media_refs:
-                selected_audio_slots = [slot + audio_native_offset for slot in selected_audio_slots]
+            selected_audio_slots = [slot + active_ref_video_audio_count for slot in selected_audio_slots]
             clip_ref_items.extend(audio_items)
             clip_ref_blocks.extend(audio_blocks)
 

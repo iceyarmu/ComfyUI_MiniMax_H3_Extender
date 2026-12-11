@@ -105,7 +105,7 @@ from .ref2va_independent import (
     run as _run_ref2va_independent,
 )
 
-BUILD = "minimax-h3-extender-v3.2.1"
+BUILD = "minimax-h3-extender-v3.2.2"
 _LOG = logging.getLogger(__name__)
 FPS = 24
 AUDIO_LATENT_FPS = 40
@@ -5552,10 +5552,6 @@ class MiniMaxH3Extender:
             ),
         }
 
-        optional["native_media_refs"] = ("BOOLEAN", {
-            "default": False,
-            "tooltip": "Use native H3 video and audio references with frame anchors and native Audio numbering.",
-        })
         return {
             "required": required,
             "optional": optional,
@@ -6318,13 +6314,9 @@ class MiniMaxH3Extender:
 
         requested_export_profile = _final_decode_profile_from_prompt(prompt, owner)
 
-        native_media_refs = kwargs.get("native_media_refs", False)
         if generation_mode == "fl2va":
-            media_refs = None
-            if native_media_refs:
-                media_refs = _native_fl2va_media(kwargs, ref_image_size)
             return self._extend_fl2va(
-                media_refs=media_refs,
+                media_refs=_native_fl2va_media(kwargs, ref_image_size),
                 owner=owner,
                 clips=clips,
                 active_prompt_pack_signature=active_prompt_pack_signature,
@@ -6606,7 +6598,7 @@ class MiniMaxH3Extender:
         ref_video_fps = [kwargs.get(f"ref_video_fps_{index}", float(FPS)) for index in range(1, MAX_VIDEO_REFS + 1)]
         ref_video_audios = [kwargs.get(f"ref_video_audio_{index}") for index in range(1, MAX_VIDEO_REFS + 1)]
         active_ref_video_count = sum(video is not None for video in ref_videos)
-        active_ref_video_audio_count = sum(audio is not None for audio in ref_video_audios)
+        active_ref_video_audio_count = sum(video is not None and audio is not None for video, audio in zip(ref_videos, ref_video_audios))
         active_ref_audio_count = sum(audio is not None for audio in ref_audios)
         # Long standalone audio (>15s) uses independent logical timelines.
         # Precompute the complete plan so cached/validated cards still advance
@@ -6614,7 +6606,7 @@ class MiniMaxH3Extender:
         # Clip 2 <Audio 2> starts both sources at 0; a later <Audio 1> resumes
         # after the duration previously consumed from Audio 1.
         standalone_audio_clip_plan = _build_standalone_audio_clip_plan(
-            clips, ref_audios, active_ref_video_audio_count if native_media_refs else 0
+            clips, ref_audios, active_ref_video_audio_count
         )
         standalone_audio_cache = {}
         local_media_decode_cache = {}
@@ -6898,10 +6890,6 @@ class MiniMaxH3Extender:
                 if isinstance(item, dict) and item.get("type") == "audio"
             )
             if selected_ref_audio_count:
-                if not native_media_refs and (_reference_count(clip_refs) + active_clip_video_count) < 1:
-                    raise ValueError(
-                        "MiniMax H3 Extender: standalone reference audio requires at least one image or video reference."
-                    )
                 audio_items, audio_blocks, selected_audio_slots = _prepare_standalone_audio_refs(
                     audio_vae,
                     selected_ref_audios,
@@ -6910,8 +6898,7 @@ class MiniMaxH3Extender:
                     cache=standalone_audio_cache,
                     full_audio_slots=local_audio_slots,
                 )
-                if native_media_refs:
-                    selected_audio_slots = [slot + audio_native_offset for slot in selected_audio_slots]
+                selected_audio_slots = [slot + active_ref_video_audio_count for slot in selected_audio_slots]
                 clip_ref_items.extend(audio_items)
                 clip_ref_blocks.extend(audio_blocks)
 
@@ -7412,6 +7399,10 @@ if getattr(PromptServer, "instance", None) is not None:
         except Exception as exc:
             _LOG.exception("MiniMax H3 Extender: New Project cache reset failed")
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    @PromptServer.instance.routes.get("/h3_extender/capabilities")
+    async def h3_extender_capabilities(request):
+        return web.json_response({"automatic_media_references": True})
 
     @PromptServer.instance.routes.get("/h3_extender/loras")
     async def h3_extender_loras(request):

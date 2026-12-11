@@ -63,7 +63,7 @@ from .motion_context_ram import (
     _streams_from_latent,
 )
 
-BUILD = "motion-context-disk-v3.2.1"
+BUILD = "motion-context-disk-v3.2.2"
 PREVIEW_AUDIO_MODE = "pcm_single_aac_gain_chain_v3_entry_ramp"
 CACHE_VERSION = 12
 PREVIEW_ROTATION_SLOTS = 3
@@ -6193,6 +6193,8 @@ class MiniMaxH3MotionContextDiskFinalDecode:
                 # Appended after all existing widgets; old positional values stay valid.
                 "relayvsr_x2": ("BOOLEAN", {"default": False, "tooltip": "Optional RelayVSR x2 on the COMPLETE finished video only. Automatically downloads official weights once when missing. Keeps the H3 original."}),
                 "relayvsr_detail": ("INT", {"default": 50, "min": 0, "max": 100, "step": 1, "tooltip": "RelayVSR x2 detail strength in percent (0 = bicubic-like, 100 = full generated detail). Default 50%. Affects only the RelayVSR output, never H3 clips."}),
+            },
+            "optional": {
                 "face_refine_enabled": ("BOOLEAN", {"default": False, "tooltip": "Restore faces after the complete final video, before RelayVSR."}),
                 "face_refine_settings": ("STRING", {"default": '{"max_faces":10,"min_face_height":12,"max_face_height":180,"confidence":0.2,"crop_factor":2.2,"window_seconds":4.0,"detect_cuts":true,"denoise":0.25,"steps":2,"sampler_name":"euler","scheduler":"simple","seed":42,"blend":1.0,"colour_match":1.0,"debug_face_boxes":false}', "multiline": False}),
             },

@@ -6,9 +6,9 @@ The node combines **Ref2VA conditioning, Motion Context, disk caching, multi-cli
 
 ---
 
-### IceYarmu fork v3.2.1
+### IceYarmu fork v3.2.2
 
-Enable the optional `native_media_refs` input for full-batch generation with frame anchors and reference video or audio. Each clip uses the connected references in both sampling passes. Connect the audio VAE for sound references. Video soundtracks take the first Audio numbers, followed by the standalone audio inputs. Ref2VA also supports standalone audio without a visual reference in this mode. Existing workflows default to their original behavior.
+Connect reference videos or audio alongside frame anchors to condition both sampling passes automatically. Connect the audio VAE for sound references. Video soundtracks take the first Audio numbers, followed by standalone audio inputs in socket order. Ref2VA also accepts standalone audio without visual references. Final Decode accepts both FaceRefine fields as optional inputs and defaults to face restoration disabled.
 
 ### Upstream project status
 
