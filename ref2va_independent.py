@@ -570,7 +570,7 @@ def export_final(**kwargs):
 
 
 
-def _stable_standalone_audio_clip_plan(clips, ref_audios, manifest):
+def _stable_standalone_audio_clip_plan(clips, ref_audios, manifest, audio_offset=0):
     """Return Ref2VA standalone-audio selection with offsets pinned by clip id.
 
     Independent Ref2VA allows insert/delete/rerun without changing neighbours.
@@ -583,7 +583,7 @@ def _stable_standalone_audio_clip_plan(clips, ref_audios, manifest):
     """
     from . import extender as e
 
-    base_plan = e._build_standalone_audio_clip_plan(clips, ref_audios)
+    base_plan = e._build_standalone_audio_clip_plan(clips, ref_audios, audio_offset)
     raw_pins = manifest.get("independent_audio_offsets") if isinstance(manifest, dict) else None
     pins = raw_pins if isinstance(raw_pins, dict) else {}
     pins = {
@@ -782,8 +782,11 @@ def run(
     active_ref_video_count = sum(video is not None for video in ref_videos)
     active_ref_video_audio_count = sum(audio is not None for audio in ref_video_audios)
     active_ref_audio_count = sum(audio is not None for audio in ref_audios)
+    native_media_refs = kwargs.get("native_media_refs", False)
     standalone_audio_clip_plan, independent_audio_offsets, audio_offsets_changed = (
-        _stable_standalone_audio_clip_plan(clips, ref_audios, manifest)
+        _stable_standalone_audio_clip_plan(
+            clips, ref_audios, manifest, active_ref_video_audio_count if native_media_refs else 0
+        )
     )
     if audio_offsets_changed or manifest.get("independent_audio_offsets") != independent_audio_offsets:
         manifest = dict(manifest)
@@ -1002,7 +1005,7 @@ def run(
             if isinstance(item, dict) and item.get("type") == "audio"
         )
         if selected_ref_audio_count:
-            if (e._reference_count(clip_refs) + active_clip_video_count) < 1:
+            if not native_media_refs and (e._reference_count(clip_refs) + active_clip_video_count) < 1:
                 raise ValueError(
                     "MiniMax H3 Extender: standalone reference audio requires at least one image or video reference."
                 )
@@ -1014,6 +1017,8 @@ def run(
                 cache=standalone_audio_cache,
                 full_audio_slots=local_audio_slots,
             )
+            if native_media_refs:
+                selected_audio_slots = [slot + audio_native_offset for slot in selected_audio_slots]
             clip_ref_items.extend(audio_items)
             clip_ref_blocks.extend(audio_blocks)
 

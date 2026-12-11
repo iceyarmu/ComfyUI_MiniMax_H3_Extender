@@ -105,7 +105,7 @@ from .ref2va_independent import (
     run as _run_ref2va_independent,
 )
 
-BUILD = "minimax-h3-extender-v3.2.0"
+BUILD = "minimax-h3-extender-v3.2.1"
 _LOG = logging.getLogger(__name__)
 FPS = 24
 AUDIO_LATENT_FPS = 40
@@ -2182,7 +2182,30 @@ def _select_standalone_audio_refs_for_prompt(prompt: str, ref_audios):
     return selected, selected_slots
 
 
-def _build_standalone_audio_clip_plan(clips, ref_audios):
+def _native_fl2va_media(inputs, ref_image_size):
+    """Translate numbered Extender sockets to the native H3 autogrow groups."""
+    refs = {}
+    for socket, group, limit in (
+        ("ref_video", "ref_videos", MAX_VIDEO_REFS),
+        ("ref_video_audio", "ref_video_audios", MAX_VIDEO_REFS),
+        ("ref_audio", "ref_audios", MAX_STANDALONE_AUDIO_REFS),
+    ):
+        values = {}
+        for slot in range(1, limit + 1):
+            value = inputs.get(f"{socket}_{slot}")
+            if value is not None:
+                values[f"{socket}_{slot - 1}"] = value
+        if values:
+            refs[group] = values
+    if not refs:
+        return None
+    audio_vae = inputs.get("audio_vae")
+    if audio_vae is None and ("ref_audios" in refs or "ref_video_audios" in refs):
+        raise ValueError("Native audio references require a connected audio_vae")
+    return dict(refs, audio_vae=audio_vae, ref_image_size=ref_image_size)
+
+
+def _build_standalone_audio_clip_plan(clips, ref_audios, audio_offset=0):
     """Precompute per-clip Audio selection and independent source offsets.
 
     Each logical standalone Audio slot owns its own timeline cursor. A slot only
@@ -2193,8 +2216,15 @@ def _build_standalone_audio_clip_plan(clips, ref_audios):
     cursors = {slot: 0.0 for slot in range(1, MAX_STANDALONE_AUDIO_REFS + 1)}
     plan = []
     for clip_cfg in clips:
+        selection_prompt = clip_cfg.get("prompt", "")
+        if audio_offset:
+            # Standalone slots begin after paired soundtracks in native H3 briefs.
+            selection_prompt = " ".join(
+                f"<Audio {int(tag) - audio_offset}>" for tag in _AUDIO_TAG_RE.findall(selection_prompt)
+                if int(tag) > audio_offset
+            )
         selected_ref_audios, selected_audio_slots = _select_standalone_audio_refs_for_prompt(
-            clip_cfg.get("prompt", ""), ref_audios
+            selection_prompt, ref_audios
         )
         offsets = {slot: float(cursors[slot]) for slot in selected_audio_slots}
         duration = _duration_to_frames(clip_cfg["duration"]) / float(FPS)
@@ -2473,8 +2503,6 @@ def _remap_numbered_tags(
 
     def replace_audio(match):
         slot = int(match.group(1))
-        if slot < 1 or slot > MAX_STANDALONE_AUDIO_REFS:
-            return match.group(0)
         ordinal = audio_map.get(slot)
         return f"<Audio {ordinal}>" if ordinal is not None else match.group(0)
 
@@ -2820,7 +2848,7 @@ def _refine_ref2va_sample(
 def _refine_fl2va_sample(
     *, owner, clip_index, clip_count, sampled, clip_model, clip_text_encoder, vae,
     prompt, frame_count, first_frame, last_frame, guide_frames, seed,
-    sampler_name, scheduler, refine_scale, refine_steps, refine_denoise, external_sigmas,
+    sampler_name, scheduler, refine_scale, refine_steps, refine_denoise, external_sigmas, media_refs=None,
 ):
     _refine_progress(owner, clip_index, clip_count, f"Latent upscale clip {clip_index + 1}/{clip_count}")
     up_latent, out_w, out_h, first_audio = upscale_for_refine(
@@ -2830,7 +2858,7 @@ def _refine_fl2va_sample(
     )
     refine_positive, _ = make_fl2va_conditioning(
         clip_text_encoder, vae, prompt, out_w, out_h, frame_count,
-        first_frame=first_frame, last_frame=last_frame, guide_frames=guide_frames,
+        first_frame=first_frame, last_frame=last_frame, guide_frames=guide_frames, media_refs=media_refs,
     )
     # Manual SIGMAS define the complete sampling schedule for this model,
     # including the Refine pass (e.g. Pika H3 Flex: 6 steps / 7 sigmas).
@@ -5524,6 +5552,10 @@ class MiniMaxH3Extender:
             ),
         }
 
+        optional["native_media_refs"] = ("BOOLEAN", {
+            "default": False,
+            "tooltip": "Use native H3 video and audio references with frame anchors and native Audio numbering.",
+        })
         return {
             "required": required,
             "optional": optional,
@@ -5601,6 +5633,7 @@ class MiniMaxH3Extender:
         refine_scale=1.5,
         refine_steps=4,
         refine_denoise=0.30,
+        media_refs=None,
     ):
         if fl2va_model is None:
             raise ValueError(
@@ -5925,7 +5958,7 @@ class MiniMaxH3Extender:
                 frame_count,
                 first_frame=first_frame,
                 last_frame=last_frame,
-                guide_frames=guide_frames,
+                guide_frames=guide_frames, media_refs=media_refs,
             )
 
             first_visible_offset = 0
@@ -5981,7 +6014,7 @@ class MiniMaxH3Extender:
                     first_frame=first_frame, last_frame=last_frame, guide_frames=guide_frames,
                     seed=cfg["seed"], sampler_name=str(sampler_name), scheduler=str(scheduler),
                     refine_scale=refine_scale, refine_steps=refine_steps, refine_denoise=refine_denoise,
-                    external_sigmas=sigmas,
+                    external_sigmas=sigmas, media_refs=media_refs,
                 )
                 del first_pass
             (
@@ -6285,8 +6318,13 @@ class MiniMaxH3Extender:
 
         requested_export_profile = _final_decode_profile_from_prompt(prompt, owner)
 
+        native_media_refs = kwargs.get("native_media_refs", False)
         if generation_mode == "fl2va":
+            media_refs = None
+            if native_media_refs:
+                media_refs = _native_fl2va_media(kwargs, ref_image_size)
             return self._extend_fl2va(
+                media_refs=media_refs,
                 owner=owner,
                 clips=clips,
                 active_prompt_pack_signature=active_prompt_pack_signature,
@@ -6575,7 +6613,9 @@ class MiniMaxH3Extender:
         # only the Audio slot(s) they actually use. Example: Clip 1 <Audio 1>,
         # Clip 2 <Audio 2> starts both sources at 0; a later <Audio 1> resumes
         # after the duration previously consumed from Audio 1.
-        standalone_audio_clip_plan = _build_standalone_audio_clip_plan(clips, ref_audios)
+        standalone_audio_clip_plan = _build_standalone_audio_clip_plan(
+            clips, ref_audios, active_ref_video_audio_count if native_media_refs else 0
+        )
         standalone_audio_cache = {}
         local_media_decode_cache = {}
 
@@ -6858,7 +6898,7 @@ class MiniMaxH3Extender:
                 if isinstance(item, dict) and item.get("type") == "audio"
             )
             if selected_ref_audio_count:
-                if (_reference_count(clip_refs) + active_clip_video_count) < 1:
+                if not native_media_refs and (_reference_count(clip_refs) + active_clip_video_count) < 1:
                     raise ValueError(
                         "MiniMax H3 Extender: standalone reference audio requires at least one image or video reference."
                     )
@@ -6870,6 +6910,8 @@ class MiniMaxH3Extender:
                     cache=standalone_audio_cache,
                     full_audio_slots=local_audio_slots,
                 )
+                if native_media_refs:
+                    selected_audio_slots = [slot + audio_native_offset for slot in selected_audio_slots]
                 clip_ref_items.extend(audio_items)
                 clip_ref_blocks.extend(audio_blocks)
 

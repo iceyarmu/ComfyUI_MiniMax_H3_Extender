@@ -6,7 +6,11 @@ The node combines **Ref2VA conditioning, Motion Context, disk caching, multi-cli
 
 ---
 
-### Project status
+### IceYarmu fork v3.2.1
+
+Enable the optional `native_media_refs` input for full-batch generation with frame anchors and reference video or audio. Each clip uses the connected references in both sampling passes. Connect the audio VAE for sound references. Video soundtracks take the first Audio numbers, followed by the standalone audio inputs. Ref2VA also supports standalone audio without a visual reference in this mode. Existing workflows default to their original behavior.
+
+### Upstream project status
 
 This is the **final feature release** of MiniMax H3 Extender.
 

@@ -1258,6 +1258,7 @@ def make_fl2va_conditioning(
     guide_frames=None,
     guide_frame=None,
     guide_frame_idx: int = 0,
+    media_refs=None,
 ):
     """Mirror native MiniMax H3 FL2VA + chained AddGuide image conditioning.
 
@@ -1270,7 +1271,6 @@ def make_fl2va_conditioning(
     callers created before dynamic guides.
     """
     frame_count = _align_frame_count(frame_count)
-    latent = _empty_av_latent(width, height, frame_count)
     images = []
     keyframes = []
 
@@ -1286,8 +1286,20 @@ def make_fl2va_conditioning(
         images.append(img)
         keyframes.append({"resolved_frame_index": frame_count - 1, "image": img})
 
-    tokens = clip.tokenize(str(prompt), images=images)
-    cond = clip.encode_from_tokens_scheduled(tokens)
+    if media_refs:
+        # Native H3 presents images, paired video soundtracks/videos, then standalone
+        # audio in tokenizer order, and supplies the same media as DiT reference blocks.
+        from comfy_extras.nodes_minimax_h3 import MiniMaxH3ReferenceToVideo
+        ref_images = {f"ref_image_{i}": image for i, image in enumerate(images)}
+        encoded = MiniMaxH3ReferenceToVideo.execute(
+            clip=clip, vae=vae, prompt=str(prompt), width=width, height=height,
+            length=frame_count, ref_images=ref_images, **media_refs,
+        )
+        cond, latent = encoded.result
+    else:
+        latent = _empty_av_latent(width, height, frame_count)
+        tokens = clip.tokenize(str(prompt), images=images)
+        cond = clip.encode_from_tokens_scheduled(tokens)
     if keyframes:
         for kf in keyframes:
             kf["latent"] = vae.encode(kf.pop("image"))
